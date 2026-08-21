@@ -1,0 +1,186 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      // Firebase supplies request.auth only when the caller has a valid
+      // Authentication token, and uid identifies that caller.
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isSelf(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function isActive(data) {
+      // Existing documents created before soft deletion may not have this field.
+      return !('deletedAt' in data) || data.deletedAt == null;
+    }
+
+    function isMember(workspaceId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid))
+        && isActive(get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data);
+    }
+
+    function isOwner(workspaceId) {
+      return isMember(workspaceId)
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    function hasPermission(workspaceId, screen, action) {
+      return isOwner(workspaceId)
+        || (isMember(workspaceId)
+          && (!('permissions' in get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data)
+            || get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.permissions[screen][action] == true));
+    }
+
+    function validMovementCreate(workspaceId, folderId, itemId, transactionId) {
+      let itemPath = /databases/$(database)/documents/workspaces/$(workspaceId)/folders/$(folderId)/items/$(itemId);
+      let itemAfter = getAfter(itemPath).data;
+      return request.resource.data.id == transactionId
+        && request.resource.data.workspaceId == workspaceId
+        && request.resource.data.tabId == folderId
+        && request.resource.data.itemId == itemId
+        && request.resource.data.type in ['add', 'deduct']
+        && request.resource.data.quantity is number
+        && request.resource.data.quantity > 0
+        && request.resource.data.balanceBefore is number
+        && request.resource.data.balanceAfter is number
+        && request.resource.data.balanceAfter >= 0
+        && isActive(itemAfter)
+        && itemAfter.quantity == request.resource.data.balanceAfter
+        && (
+          (!exists(itemPath)
+            && request.resource.data.type == 'add'
+            && request.resource.data.balanceBefore == 0
+            && request.resource.data.balanceAfter == request.resource.data.quantity)
+          || (exists(itemPath)
+            && itemAfter.lastMovementId == transactionId
+            && request.resource.data.balanceBefore == get(itemPath).data.quantity
+            && (
+              (request.resource.data.type == 'add'
+                && request.resource.data.balanceAfter == request.resource.data.balanceBefore + request.resource.data.quantity)
+              || (request.resource.data.type == 'deduct'
+                && request.resource.data.balanceAfter == request.resource.data.balanceBefore - request.resource.data.quantity)
+            ))
+        );
+    }
+
+    match /users/{userId} {
+      allow read: if isSelf(userId);
+      allow create, update: if isSelf(userId) && request.resource.data.uid == userId;
+      allow delete: if false;
+    }
+
+    match /workspaceInvites/{inviteCode} {
+      allow read: if signedIn() && resource.data.active == true && isActive(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.code == inviteCode
+        && request.resource.data.active == true
+        && request.resource.data.deletedAt == null
+        && isOwner(request.resource.data.workspaceId);
+      allow update: if isOwner(resource.data.workspaceId);
+      allow delete: if false;
+    }
+
+    // Collection-group reads power the paginated movement history and reports.
+    // Each transaction carries its workspace ID so the query can be authorized
+    // without scanning every item's nested transaction collection.
+    match /{path=**}/transactions/{transactionId} {
+      allow read: if hasPermission(resource.data.workspaceId, 'movements', 'read') || hasPermission(resource.data.workspaceId, 'reports', 'read');
+    }
+
+    match /workspaces/{workspaceId} {
+      allow read: if isMember(workspaceId);
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if isOwner(workspaceId);
+      allow delete: if false;
+
+      match /members/{memberId} {
+        allow read: if isMember(workspaceId);
+        allow create: if signedIn() && (
+          (memberId == request.auth.uid
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.role == 'member'
+            && request.resource.data.inviteCode is string
+            && get(/databases/$(database)/documents/workspaceInvites/$(request.resource.data.inviteCode)).data.workspaceId == workspaceId
+            && get(/databases/$(database)/documents/workspaceInvites/$(request.resource.data.inviteCode)).data.active == true)
+          || (isOwner(workspaceId) && request.resource.data.uid == memberId)
+          || (memberId == request.auth.uid
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.role == 'owner'
+            && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid)
+        );
+        allow update: if isOwner(workspaceId)
+          || (memberId == request.auth.uid
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.workspaceId == resource.data.workspaceId
+            && request.resource.data.deletedAt == resource.data.deletedAt);
+        allow delete: if false;
+      }
+
+      match /folders/{folderId} {
+        allow read: if hasPermission(workspaceId, 'inventory', 'read');
+        allow create: if request.resource.data.id == folderId
+          && (hasPermission(workspaceId, 'inventory', 'write')
+            || (signedIn()
+              && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role == 'owner'));
+        allow update: if hasPermission(workspaceId, 'inventory', request.resource.data.deletedAt != null ? 'delete' : 'write')
+          && request.resource.data.id == folderId;
+        allow delete: if false;
+
+        match /items/{itemId} {
+          allow read: if hasPermission(workspaceId, 'inventory', 'read');
+          allow create: if hasPermission(workspaceId, 'inventory', 'write')
+            && request.resource.data.id == itemId
+            && request.resource.data.tabId == folderId;
+          allow update: if request.resource.data.id == itemId
+            && request.resource.data.tabId == folderId
+            && (
+              (request.resource.data.deletedAt != null
+                && hasPermission(workspaceId, 'inventory', 'delete'))
+              || (hasPermission(workspaceId, 'inventory', 'write')
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'productCode', 'unit', 'pricePerUnit', 'updatedAt', 'updatedBy']))
+              || (hasPermission(workspaceId, 'inventory', 'write')
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantity', 'lastMovementId', 'updatedAt', 'updatedBy'])
+                && request.resource.data.lastMovementId is string
+                && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/folders/$(folderId)/items/$(itemId)/transactions/$(request.resource.data.lastMovementId)).data.itemId == itemId
+                && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/folders/$(folderId)/items/$(itemId)/transactions/$(request.resource.data.lastMovementId)).data.balanceAfter == request.resource.data.quantity)
+            );
+          allow delete: if false;
+
+          match /transactions/{transactionId} {
+            allow read: if hasPermission(workspaceId, 'movements', 'read') || hasPermission(workspaceId, 'inventory', 'write');
+            allow create: if hasPermission(workspaceId, 'inventory', 'write')
+              && validMovementCreate(workspaceId, folderId, itemId, transactionId);
+            allow update: if hasPermission(workspaceId, 'inventory', 'write')
+              && request.resource.data.id == transactionId
+              && request.resource.data.tabId == folderId
+              && (
+                (!('workspaceId' in resource.data)
+                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['workspaceId'])
+                  && request.resource.data.workspaceId == workspaceId)
+                || (request.resource.data.deletedAt != null
+                  && hasPermission(workspaceId, 'inventory', 'delete')
+                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedAt', 'deletedBy']))
+              );
+            allow delete: if false;
+          }
+        }
+      }
+
+      match /inventory/{documentId} {
+        allow read: if isMember(workspaceId);
+        allow update: if isMember(workspaceId);
+        allow delete: if false;
+        allow create: if isMember(workspaceId)
+          || (signedIn()
+            && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role == 'owner');
+      }
+    }
+  }
+}

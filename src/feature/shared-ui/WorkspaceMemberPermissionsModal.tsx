@@ -1,0 +1,20 @@
+import React, { useState } from 'react';
+import { Save, ShieldCheck } from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { updateWorkspaceMemberPermissions } from '../../lib/firestore/workspace-repository';
+import { DEFAULT_WORKSPACE_PERMISSIONS, WorkspaceMember, WorkspacePermissionKey, WorkspacePermissions } from '../../types';
+
+const rows: { key: WorkspacePermissionKey; label: string }[] = [
+  { key: 'inventory', label: 'Inventory' }, { key: 'movements', label: 'Stock movements' }, { key: 'reports', label: 'Reports' }, { key: 'settings', label: 'Settings' }, { key: 'teamAccess', label: 'Team and access' },
+];
+const clonePermissions = (value?: WorkspacePermissions): WorkspacePermissions => Object.fromEntries(rows.map(({ key }) => [key, { ...(value?.[key] || DEFAULT_WORKSPACE_PERMISSIONS[key]) }])) as WorkspacePermissions;
+
+export const WorkspaceMemberPermissionsModal: React.FC<{ workspaceId: string; member: WorkspaceMember; onClose: () => void; onSaved: (permissions: WorkspacePermissions) => void }> = ({ workspaceId, member, onClose, onSaved }) => {
+  const [permissions, setPermissions] = useState(() => clonePermissions(member.permissions));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const toggle = (key: WorkspacePermissionKey, action: keyof WorkspacePermissions[WorkspacePermissionKey]) => setPermissions((current) => ({ ...current, [key]: { ...current[key], [action]: !current[key][action] } }));
+  const save = async () => { setSaving(true); setError(''); try { await updateWorkspaceMemberPermissions(workspaceId, member.uid, permissions); onSaved(permissions); onClose(); } catch { setError('Unable to save permissions. Check that you are the workspace owner.'); } finally { setSaving(false); } };
+  return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}><DialogContent className="max-w-2xl"><DialogHeader><DialogDescription className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#005AAA]">User permissions</DialogDescription><DialogTitle>Edit access for {member.name}</DialogTitle><DialogDescription>{member.email}. Choose which screens this person can see and what they can do.</DialogDescription></DialogHeader><div className="overflow-hidden rounded-md border border-[#D7DEE7]"><div className="flex items-center gap-3 border-b border-[#E7EBF0] bg-[#F8FAFC] px-4 py-3"><ShieldCheck className="h-4 w-4 text-[#005AAA]" /><div><p className="text-xs font-bold text-[#101820]">Permission matrix</p><p className="text-[11px] text-[#667085]">Read shows the screen. Write allows changes. Delete allows removal.</p></div></div><div className="grid grid-cols-[minmax(0,1fr)_55px_55px_55px] items-center gap-2 px-4 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-[#667085]"><span>Screen</span><span className="text-center">Read</span><span className="text-center">Write</span><span className="text-center">Delete</span></div>{rows.map(({ key, label }) => <div key={key} className="grid grid-cols-[minmax(0,1fr)_55px_55px_55px] items-center gap-2 border-t border-[#E7EBF0] px-4 py-2.5"><span className="text-xs font-semibold text-[#344054]">{label}</span>{(['read', 'write', 'delete'] as const).map((action) => <label key={action} className="flex justify-center"><input type="checkbox" checked={permissions[key][action]} onChange={() => toggle(key, action)} aria-label={`${label} ${action}`} className="h-4 w-4 accent-[#005AAA]" /></label>)}</div>)}</div>{error && <p role="alert" className="rounded-md border border-[#F2C6C6] bg-[#FFF5F5] px-3 py-2 text-xs text-[#B42318]">{error}</p>}<DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="button" onClick={() => void save()} disabled={saving}><Save className="h-4 w-4" />{saving ? 'Saving…' : 'Save permissions'}</Button></DialogFooter></DialogContent></Dialog>;
+};

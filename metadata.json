@@ -1,0 +1,6 @@
+{
+  "name": "Victor Electrical ERP & E-Commerce",
+  "description": "Cloud Business Automation, Sales Order, Inventory, AR, AP, and B2B Storefront System for Victor Electrical Co., Dhaka-Bangladesh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

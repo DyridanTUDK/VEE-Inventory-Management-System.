@@ -1,0 +1,65 @@
+# Dependencies
+node_modules/
+functions/node_modules/
+
+# Build and test output
+build/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Environment variables and local runtime configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+.runtimeconfig.json
+
+# Secrets and credentials
+.secrets/
+secrets/
+*.secret
+*.secrets
+*service-account*.json
+*serviceAccount*.json
+*-firebase-adminsdk-*.json
+application_default_credentials.json
+google-application-credentials*.json
+google-services.json
+GoogleService-Info.plist
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+
+# Firebase local state, emulator exports, and logs
+.firebase/
+.firebase-emulator/
+firebase-export/
+emulator-data/
+firebase-debug.log*
+firestore-debug.log*
+database-debug.log*
+ui-debug.log*
+
+# Logs and temporary files
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.swp
+*.swo
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+!.vscode/extensions.json
