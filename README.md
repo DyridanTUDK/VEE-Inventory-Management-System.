@@ -13,7 +13,7 @@ VEE Inventory Management System is a focused, multi-tenant inventory workspace f
 - Soft deletion for folders and products.
 - Permission-aware inventory, reports, settings, and team-access screens.
 - Paginated stock movement history and weekly stock reports.
-- Ten-second in-memory TanStack Query caching with mutation invalidation.
+- Live inventory updates through Firestore listeners, with short-lived caching reserved for reports and history.
 - Firebase Auth and Firestore emulator support for development.
 
 ## Technology
@@ -155,8 +155,8 @@ Every active read and write is scoped to the current workspace membership. Delet
 
 - The inventory list loads folders and items only; it does not load transaction history.
 - Reports and Stock movements load transactions lazily and page the results.
-- TanStack Query keeps workspace data in memory for ten seconds. No application data is persisted in localStorage or sessionStorage.
-- Successful writes invalidate the affected inventory and activity queries.
+- The inventory page subscribes to live folders and items with Firestore listeners; TanStack Query is used as the in-memory UI state adapter and inventory data is not persisted in localStorage or sessionStorage.
+- Reports and stock movement history use ten-second in-memory caching and paginated reads. Successful writes invalidate activity queries, while inventory listeners receive folder/item changes directly.
 - Product edits use targeted field updates and never overwrite the current quantity with a cached value.
 - Add and Deduct use a Firestore transaction that reads the latest server balance, updates the item, and creates the movement atomically.
 - Firestore rules validate workspace membership, permissions, movement arithmetic, and soft-delete behavior.

@@ -1,4 +1,4 @@
-import { collection, collectionGroup, doc, getDoc, getDocs, limit, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, where, writeBatch, type DocumentData, type DocumentReference, type QueryDocumentSnapshot } from 'firebase/firestore';
+import { collection, collectionGroup, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, where, writeBatch, type DocumentData, type DocumentReference, type QueryDocumentSnapshot, type Unsubscribe } from 'firebase/firestore';
 import { firebaseDb } from '../firebase';
 import { AuthenticatedUser, InventoryItem, InventoryTab, InventoryTransaction, InventoryTransactionType } from '../../types';
 import { EMPTY_INVENTORY_SNAPSHOT, InventorySnapshot } from '../inventory/inventory-types';
@@ -154,6 +154,64 @@ export const loadInventorySnapshot = async (workspaceId: string): Promise<Invent
   }));
   const loadedSnapshot: InventorySnapshot = { tabs: folderRecords, items: itemGroups.flatMap((group) => group.map(({ item }) => item)), transactions: [] };
   return loadedSnapshot;
+};
+
+/**
+ * Keeps the folders and their direct items in sync without subscribing to
+ * movement history. Transaction history remains an explicit, paginated read.
+ */
+export const subscribeToInventory = (workspaceId: string, onChange: (snapshot: InventorySnapshot) => void, onError: (error: unknown) => void): Unsubscribe => {
+  const folders = new Map<string, InventoryTab>();
+  const items = new Map<string, InventoryItem>();
+  const itemUnsubscribes = new Map<string, Unsubscribe>();
+  let stopped = false;
+
+  const emit = () => {
+    if (stopped) return;
+    onChange({ tabs: [...folders.values()], items: [...items.values()], transactions: [] });
+  };
+
+  const subscribeToFolderItems = (folderId: string) => {
+    if (itemUnsubscribes.has(folderId)) return;
+    const unsubscribe = onSnapshot(itemsCollection(workspaceId, folderId), (snapshot) => {
+      const folderItemIds = new Set<string>();
+      snapshot.docs.forEach((itemSnapshot) => {
+        const item = readItem(folderId, itemSnapshot.id, itemSnapshot.data());
+        items.set(item.id, item);
+        folderItemIds.add(item.id);
+      });
+      [...items.values()].forEach((item) => {
+        if (item.tabId === folderId && !folderItemIds.has(item.id)) items.delete(item.id);
+      });
+      emit();
+    }, onError);
+    itemUnsubscribes.set(folderId, unsubscribe);
+  };
+
+  const unsubscribeFolders = onSnapshot(foldersCollection(workspaceId), (snapshot) => {
+    const folderIds = new Set<string>();
+    snapshot.docs.forEach((folderSnapshot) => {
+      const folder = readFolder(folderSnapshot.id, folderSnapshot.data());
+      folders.set(folder.id, folder);
+      folderIds.add(folder.id);
+      subscribeToFolderItems(folder.id);
+    });
+    [...folders.keys()].forEach((folderId) => {
+      if (folderIds.has(folderId)) return;
+      folders.delete(folderId);
+      itemUnsubscribes.get(folderId)?.();
+      itemUnsubscribes.delete(folderId);
+      [...items.values()].forEach((item) => { if (item.tabId === folderId) items.delete(item.id); });
+    });
+    emit();
+  }, onError);
+
+  return () => {
+    stopped = true;
+    unsubscribeFolders();
+    itemUnsubscribes.forEach((unsubscribe) => unsubscribe());
+    itemUnsubscribes.clear();
+  };
 };
 
 export const persistInventoryDiff = async (workspaceId: string, previous: InventorySnapshot, next: InventorySnapshot) => {

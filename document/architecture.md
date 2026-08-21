@@ -13,13 +13,13 @@
 ## Data access, emulator, and cache policy
 
 - Development uses the Firebase Auth and Firestore emulators through `npm run firebase:emulators` and `npm run dev:emulator`. Production Firebase credentials and test fixtures must remain separate.
-- The inventory query loads only folders and items. Movement history is not part of the inventory list read.
+- The inventory screen performs an initial folders/items read, then subscribes to live folder and item snapshots with Firestore `onSnapshot`. Movement history is not part of the inventory subscription or list read.
 - Movement history is loaded on demand through the paginated `transactions` collection-group query. Transactions include `workspaceId`, and `firestore.indexes.json` defines the workspace/date index required by that query.
 - Existing transaction records without `workspaceId` are backfilled only when movement data is first requested. This migration is intentionally outside the normal inventory load.
 - Inventory actions use targeted Firestore writes. `persistInventorySnapshot` is migration-only; ordinary actions use `persistInventoryDiff` to write only changed folders, items, and transactions.
 - Stock additions and deductions are the exception to client-computed mutations: they must use `runTransaction` in the Firestore repository, read the latest item balance inside the transaction, update the item, and create the movement record atomically. Never calculate a committed stock balance from TanStack Query data.
 - Product detail edits must use targeted field writes for name, product code, unit, and price. They must never write a cached quantity back to Firestore. Firestore rules reject arbitrary quantity changes unless they are linked to a movement created in the same transaction.
-- TanStack Query caches workspace-scoped data in memory for 10 seconds only. Do not persist application data or report settings in `localStorage` or `sessionStorage`. After a successful Firestore mutation, invalidate the inventory and activity query keys so Firestore remains the source of truth.
+- Inventory folders and items use TanStack Query as an in-memory state adapter for the live Firestore subscription; they use `staleTime: 0`, are not persisted, and do not rely on a ten-second stale cache. Reports and activity history retain ten-second in-memory caching for their paginated reads. Do not persist application data or report settings in `localStorage` or `sessionStorage`. Firestore remains the source of truth, and activity queries are invalidated after successful mutations.
 - Paginated activity uses a 100-record page size and an explicit Load more action. Changes to this size or query index must be documented with the affected feature.
 
 ## Required implementation pattern

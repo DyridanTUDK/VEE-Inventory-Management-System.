@@ -348,3 +348,9 @@
 - Decisions: The client balance is display-only; Firestore is authoritative for both balance and movement ordering.
 - Validation: `npm run lint` and `npm run build`.
 - Known issues / follow-up: Deploy and emulator-test `firestore.rules` before beta. The Firebase CLI is not installed in this workspace, so rules syntax and multi-user contention still require the project’s Firebase tooling.
+
+### 2026-08-21 - Live inventory synchronization
+- Changes: Added a Firestore `onSnapshot` subscription for workspace folders and each folder's items. TanStack Query now receives live folder/item updates and the inventory query no longer relies on a ten-second stale window or focus-based refetching.
+- Decisions: Keep movement history out of the inventory subscription. Reports and Stock movements continue to use explicit paginated reads with short-lived caching, while Add and Deduct remain protected by server-side Firestore transactions.
+- Validation: `npm run lint` and `npm run build`.
+- Known issues / follow-up: Verify multi-user listener updates against the Firebase emulator and hosted project after deploying the latest rules and indexes.

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createUserWithEmailAndPassword, GoogleAuthProvider, onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { firebaseAuth } from '../lib/firebase';
 import { createWorkspaceInvite, loadUserWorkspace, WorkspaceSetup } from '../lib/firestore/workspace-repository';
-import { backfillTransactionWorkspaceIds, commitStockMovement, loadInventorySnapshot, loadNestedTransactionsPage, loadTransactionsPage as loadTransactionsPageFromFirestore, persistInventoryDiff, type TransactionPage } from '../lib/firestore/inventory-repository';
+import { backfillTransactionWorkspaceIds, commitStockMovement, loadInventorySnapshot, loadNestedTransactionsPage, loadTransactionsPage as loadTransactionsPageFromFirestore, persistInventoryDiff, subscribeToInventory, type TransactionPage } from '../lib/firestore/inventory-repository';
 import { createFolder, createInventoryItem, renameFolder, softDeleteFolder, softDeleteInventoryItem, updateInventoryItem } from '../lib/inventory/inventory-actions';
 import { EMPTY_INVENTORY_SNAPSHOT, InventorySnapshot, isActiveInventoryRecord } from '../lib/inventory/inventory-types';
 import { ActionResult, AuthenticatedUser, CreateItemResult, InventoryItem, InventoryItemInput, InventoryItemUpdateInput, InventoryTab, InventoryTabType, InventoryTransaction, InviteResult, TabResult, Workspace, WorkspaceMember } from '../types';
@@ -78,7 +78,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [workspaceError, setWorkspaceError] = useState('');
   const pendingWorkspaceSetup = useRef<WorkspaceSetup | null>(null);
   const inventoryQueryKey = workspace ? ['inventory', workspace.id, 'snapshot'] as const : ['inventory', 'pending', 'snapshot'] as const;
-  const inventoryQuery = useQuery<InventorySnapshot>({ queryKey: inventoryQueryKey, queryFn: () => workspace ? loadInventorySnapshot(workspace.id) : Promise.resolve(EMPTY_INVENTORY_SNAPSHOT), enabled: Boolean(workspace), staleTime: 10_000, gcTime: 10_000 });
+  const inventoryQuery = useQuery<InventorySnapshot>({ queryKey: inventoryQueryKey, queryFn: () => workspace ? loadInventorySnapshot(workspace.id) : Promise.resolve(EMPTY_INVENTORY_SNAPSHOT), enabled: Boolean(workspace), staleTime: 0, gcTime: 10_000, refetchOnMount: false, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const transactionsQueryKey = workspace ? ['inventory', workspace.id, 'transactions'] as const : ['inventory', 'pending', 'transactions'] as const;
   const transactionsQuery = useQuery<InventoryTransaction[]>({ queryKey: transactionsQueryKey, queryFn: () => Promise.resolve([]), enabled: false, staleTime: 10_000, gcTime: 10_000 });
   const transactionCursor = useRef<TransactionPage['cursor']>();
@@ -90,6 +90,15 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const items = snapshot.items.filter(isActiveInventoryRecord);
   const transactions = (transactionsQuery.data ?? []).filter(isActiveInventoryRecord);
   const inventoryReady = Boolean(workspace && !inventoryQuery.isPending);
+
+  useEffect(() => {
+    if (!workspace) return;
+    return subscribeToInventory(workspace.id, (nextSnapshot) => {
+      queryClient.setQueryData<InventorySnapshot>(inventoryQueryKey, nextSnapshot);
+    }, (error) => {
+      setWorkspaceError(getWorkspaceErrorMessage(error));
+    });
+  }, [workspace?.id]);
 
   useEffect(() => { transactionCursor.current = undefined; setTransactionsHasMore(true); setTransactionsLoading(false); }, [workspace?.id]);
 
@@ -130,7 +139,6 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setTransactionsHasMore(true);
         queryClient.setQueryData<InventoryTransaction[]>(transactionsQueryKey, []);
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: inventoryQueryKey, exact: true }),
           queryClient.invalidateQueries({ queryKey: transactionsQueryKey, exact: true }),
         ]);
       })
@@ -178,7 +186,6 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       transactionCursor.current = undefined;
       setTransactionsHasMore(true);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: inventoryQueryKey, exact: true }),
         queryClient.invalidateQueries({ queryKey: transactionsQueryKey, exact: true }),
       ]);
       return { success: true };
